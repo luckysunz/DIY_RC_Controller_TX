@@ -32,7 +32,9 @@ RF24 radio(CE_PIN, CSN_PIN);  // nRF24L01 (CE, CSN)
 const byte slaveAddress[5] = { 'F', 'M', '1', '4', 'c' };
 unsigned long currentMillis;
 unsigned long prevMillis;
-unsigned long txIntervalMillis = 400;  // send once per second
+unsigned long txIntervalMillis = 20;   // 50 Pakete/s (vorher 400 ms = 2.5/s) -> feinere Reaktion
+unsigned long printIntervalMillis = 500;  // Serial-Ausgabe drosseln, sonst bremst sie den Sendetakt
+unsigned long prevPrintMillis;
 byte LEDValue = 5;
 
 // Max size of this struct is 32 bytes - NRF24L01 buffer limit
@@ -134,9 +136,8 @@ void loop() {
 
   currentMillis = millis();
   if (currentMillis - prevMillis >= txIntervalMillis) {
+    prevMillis = currentMillis;  // fester Takt, unabhängig von der Dauer von send()
     send();
-    prevMillis = millis();
-    
   }
 }
 
@@ -150,16 +151,16 @@ void send() {
   rslt = radio.write(&data, sizeof(Data_Package));
   // Always use sizeof() as it gives the size as the number of bytes.
 
+  analogWrite(ACTLED, rslt ? LEDValue : 0);  // ACT-LED bei jedem Paket aktualisieren
+
+  if (currentMillis - prevPrintMillis < printIntervalMillis) return;
+  prevPrintMillis = currentMillis;
   if (rslt) {
     Serial.print("Tx Send ACK");
-    analogWrite(ACTLED, LEDValue);
-    updateMessage();
   } else {
     Serial.print("Tx failed");
-    analogWrite(ACTLED, 0);
-    updateMessage();
-    //analogWrite(A5,150);
   }
+  updateMessage();
 }
 
 void updateMessage() {
