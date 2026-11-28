@@ -40,7 +40,10 @@ const byte slaveAddress[5] = { 'M', 'A', 'R', '2', '3' };
 
 unsigned long currentMillis;
 unsigned long prevMillis;
-unsigned long txIntervalMillis = 240;
+unsigned long txIntervalMillis = 20;   // 50 Pakete/s (vorher 240 ms = ~4/s) -> Servos reagieren flüssig
+unsigned long printIntervalMillis = 500;  // Serial-Ausgabe drosseln, sonst blockiert sie das Senden
+unsigned long prevPrintMillis;
+const byte ANALOG_SAMPLES = 4;          // Mittelung pro Achse gegen Rauschen
 
 
 int valpoti1 = 0;  // variable to store the value read
@@ -76,7 +79,7 @@ void setup() {
     while (1) {}  // hold in infinite loop
   }
   delay(400);
-  radio.setRetries(10, 5);  // delay, count
+  radio.setRetries(4, 5);  // delay (x250µs+250µs), count - kurz halten bei 20 ms Takt
   radio.setDataRate(RF24_250KBPS);
   //RF24_250KBPS signifies 250 kbps, RF24_1MBPS signifies 1Mbps and RF24_2MBPS
   radio.setPALevel(RF24_PA_HIGH);
@@ -127,21 +130,31 @@ void loop() {
 
   currentMillis = millis();
   if (currentMillis - prevMillis >= txIntervalMillis) {
+    prevMillis = currentMillis;  // fester Takt, unabhängig von der Dauer von send()
     send();
-    prevMillis = millis();
   }
 }
 
 
+// Liest einen Analogpin mehrfach, mittelt und skaliert 0..1023 -> 0..255 (gerundet)
+byte readAxis(uint8_t pin) {
+  unsigned int sum = 0;
+  for (byte i = 0; i < ANALOG_SAMPLES; i++) {
+    sum += analogRead(pin);
+  }
+  unsigned long avg = (sum + ANALOG_SAMPLES / 2) / ANALOG_SAMPLES;  // 0..1023
+  return (byte)((avg * 255 + 511) / 1023);
+}
+
 void send() {
   bool rslt;
-  // Read all analog inputs and map them to one Byte value
-  data.j1PotX = map(analogRead(A1), 0, 1023, 0, 255);  // Convert the analog read value from 0 to 1023 into a BYTE value from 0 to 255
-  data.j1PotY = map(analogRead(A0), 0, 1023, 0, 255);
-  data.j2PotX = map(analogRead(A2), 0, 1023, 0, 255);
-  data.j2PotY = map(analogRead(A3), 0, 1023, 0, 255);
-  data.poti1 = map(analogRead(A7), 0, 1023, 0, 255);
-  data.poti2 = map(analogRead(A6), 0, 1023, 0, 255);
+  // Read all analog inputs (gemittelt) and map them to one Byte value
+  data.j1PotX = readAxis(A1);
+  data.j1PotY = readAxis(A0);
+  data.j2PotX = readAxis(A2);
+  data.j2PotY = readAxis(A3);
+  data.poti1 = readAxis(A7);
+  data.poti2 = readAxis(A6);
   // Read all digital inputs
   data.j1Button = digitalRead(jB1);
   data.j2Button = digitalRead(jB2);
@@ -156,8 +169,10 @@ void send() {
     //read_IMU();  // Use MPU6050 instead of Joystick 1 for controling left, right, forward and backward movements
   }
   rslt = radio.write(&data, sizeof(Data_Package)); // Always use sizeof() as it gives the size as the number of bytes.
-   data.act = rslt;
+  data.act = rslt;
 
+  if (currentMillis - prevPrintMillis < printIntervalMillis) return;
+  prevPrintMillis = currentMillis;
   if (rslt) {
     Serial.print("Tx Send ACK: ");
     updateMessage();
